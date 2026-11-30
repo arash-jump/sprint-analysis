@@ -11,6 +11,7 @@ use App\Models\ManualData;
 use App\Services\VideoTranscoder;
 use App\Services\VideoFrameTimeline;
 use App\Services\PoseOverlayVideo;
+use App\Services\PoseAnalysisRunner;
 
 class ManualDataController extends Controller
 {
@@ -110,7 +111,10 @@ class ManualDataController extends Controller
     public function input_detail(
         Request $request,
         $id,
-        VideoFrameTimeline $timeline
+        VideoFrameTimeline $timeline,
+        CalculatedDataController $calculatedController,
+        PoseAnalysisRunner $analysisRunner,
+        PoseOverlayVideo $poseOverlayVideo
     ){
         $validated = $request->validate([
             'calibration_distance' => 'required|numeric|gt:0',
@@ -170,7 +174,7 @@ class ManualDataController extends Controller
         
         $manual->save();
 
-        return redirect()->route('calculated.analysis',compact('id'));
+        return $calculatedController->analysis($id, $analysisRunner, $poseOverlayVideo);
     }
 
     private function findOwnedManual(string $id): ManualData

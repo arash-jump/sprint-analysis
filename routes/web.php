@@ -27,7 +27,8 @@ Auth::routes();
             
                 //Calcurated
                 Route::group(['prefix' => 'calculated', 'as' => 'calculated.'], function(){
-                    Route::get('/{id}/analysis', [CalculatedDataController::class, 'analysis'])->name('analysis');
+                    Route::post('/{id}/analysis', [CalculatedDataController::class, 'analysis'])->name('analysis');
+                    Route::get('/{id}/result', [CalculatedDataController::class, 'show'])->name('show');
                     Route::get('/{id}/pose-preview', [CalculatedDataController::class, 'posePreview'])->name('pose_preview');
                 });
             });
