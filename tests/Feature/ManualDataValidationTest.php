@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\ManualData;
 use App\Models\User;
 use App\Services\VideoFrameTimeline;
+use App\Http\Controllers\CalculatedDataController;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -12,8 +13,15 @@ class ManualDataValidationTest extends TestCase
 {
     use RefreshDatabase;
 
+    private function mockAnalysis(): void
+    {
+        $this->mock(CalculatedDataController::class)
+            ->shouldReceive('analysis')->once()->andReturn(redirect('/saved-result'));
+    }
+
     public function test_legacy_fps_value_is_preserved_but_ignored_when_saving_new_analysis_inputs(): void
     {
+        $this->mockAnalysis();
         $user = User::factory()->create();
         $manual = new ManualData();
         $manual->user_id = $user->id;
@@ -31,7 +39,7 @@ class ManualDataValidationTest extends TestCase
                 'calibration_distance' => 5,
                 'run_distance' => 100,
             ])
-            ->assertRedirect(route('calculated.analysis', ['id' => $manual->id]))
+            ->assertRedirect('/saved-result')
             ->assertSessionHasNoErrors();
 
         $this->assertDatabaseHas('manual_data', [
@@ -72,6 +80,7 @@ class ManualDataValidationTest extends TestCase
 
     public function test_default_interval_is_the_full_timestamped_video_and_roi_is_saved_as_pixels(): void
     {
+        $this->mockAnalysis();
         $user = User::factory()->create();
         $manual = new ManualData();
         $manual->user_id = $user->id;
@@ -93,7 +102,7 @@ class ManualDataValidationTest extends TestCase
                 'roi_width' => 500,
                 'roi_height' => 200,
             ])
-            ->assertRedirect(route('calculated.analysis', ['id' => $manual->id]))
+            ->assertRedirect('/saved-result')
             ->assertSessionHasNoErrors();
 
         $manual->refresh();
@@ -109,6 +118,7 @@ class ManualDataValidationTest extends TestCase
 
     public function test_selected_range_stores_inclusive_one_based_frames_from_pts_selection(): void
     {
+        $this->mockAnalysis();
         $user = User::factory()->create();
         $manual = new ManualData();
         $manual->user_id = $user->id;
@@ -126,7 +136,7 @@ class ManualDataValidationTest extends TestCase
                 'measurement_start_frame' => 2,
                 'measurement_end_frame' => 3,
             ])
-            ->assertRedirect(route('calculated.analysis', ['id' => $manual->id]))
+            ->assertRedirect('/saved-result')
             ->assertSessionHasNoErrors();
 
         $this->assertDatabaseHas('manual_data', [

@@ -7,6 +7,7 @@ use App\Models\ManualData;
 use App\Models\User;
 use App\Services\PoseAnalysisRunner;
 use App\Services\PoseOverlayVideo;
+use App\Services\VideoFrameTimeline;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
 use Tests\TestCase;
@@ -45,7 +46,7 @@ class CalculatedDataQualityGateTest extends TestCase
 
         $this->actingAs($user);
         foreach ($manuals as $acceptedCount => $manual) {
-            $response = $this->get(route('calculated.analysis', $manual->id))
+            $response = $this->post(route('calculated.analysis', $manual->id))
                 ->assertOk()
                 ->assertViewIs('data.manual.analysis_diagnostics')
                 ->assertSee('No velocity result was saved.')
@@ -83,7 +84,7 @@ class CalculatedDataQualityGateTest extends TestCase
         $this->app->instance(PoseAnalysisRunner::class, $runner);
 
         $this->actingAs($user)
-            ->get(route('calculated.analysis', $manual->id))
+            ->post(route('calculated.analysis', $manual->id))
             ->assertRedirect()
             ->assertSessionHas('error', 'Analysis did not pass the detection quality check.');
 
@@ -131,13 +132,25 @@ class CalculatedDataQualityGateTest extends TestCase
             ->once()
             ->andReturn('pose-previews/77777777-7777-4777-8777-777777777777.mp4');
 
-        $this->actingAs($user)
-            ->get(route('calculated.analysis', $manual->id))
+        $this->mock(VideoFrameTimeline::class)->shouldReceive('read')->once()->andReturn([0, 0.1, 0.2, 0.3]);
+        $response = $this->actingAs($user)->post(route('manual.input_detail', $manual->id), [
+            'calibration_distance' => 10, 'run_distance' => 10,
+            'measurement_start_frame' => 2, 'measurement_end_frame' => 4,
+            'roi_enabled' => 1, 'roi_x' => 100, 'roi_y' => 50, 'roi_width' => 500, 'roi_height' => 200,
+        ]);
+        $saved = CalculatedData::query()->where('manual_id', $manual->id)->firstOrFail();
+        $response->assertRedirect(route('calculated.show', $saved->id));
+        $manual->run_distance = 50;
+        $manual->save();
+        $this->get(route('calculated.show', $saved->id))
             ->assertOk()
             ->assertViewIs('data.manual.analysis_result')
             ->assertSee('Detection Quality Summary')
             ->assertSee('3.00 m/s')
+            ->assertSee('10.00 m')
             ->assertSee('Pose review video');
+        $this->get(route('calculated.show', $saved->id))->assertOk();
+        $this->assertDatabaseCount('calcurated_data', 1);
 
         $this->assertDatabaseHas('calcurated_data', [
             'manual_id' => $manual->id,
@@ -155,6 +168,22 @@ class CalculatedDataQualityGateTest extends TestCase
             'pose-previews/77777777-7777-4777-8777-777777777777.mp4',
             $savedResult['pose_preview_path']
         );
+    }
+
+    public function test_explicit_repeat_posts_run_analysis_again_and_create_separate_results(): void
+    {
+        $user = User::factory()->create();
+        $manual = new ManualData();
+        $manual->user_id = $user->id;
+        $manual->movie = 'movies/sprint.mp4';
+        $manual->run_distance = 10;
+        $manual->save();
+        $this->mock(PoseAnalysisRunner::class)->shouldReceive('run')->twice()->andReturn($this->successfulResult());
+        $this->mock(PoseOverlayVideo::class)->shouldReceive('generate')->twice()->andReturn('pose-previews/test.mp4');
+
+        $this->actingAs($user)->post(route('calculated.analysis', $manual->id))->assertRedirect();
+        $this->post(route('calculated.analysis', $manual->id))->assertRedirect();
+        $this->assertDatabaseCount('calcurated_data', 2);
     }
 
     public function test_pose_video_generation_failure_does_not_fail_a_successful_analysis(): void
@@ -177,13 +206,15 @@ class CalculatedDataQualityGateTest extends TestCase
             ->andThrow(new \RuntimeException('simulated encoding failure'));
 
         $this->actingAs($user)
-            ->get(route('calculated.analysis', $manual->id))
+            ->post(route('calculated.analysis', $manual->id))
+            ->assertRedirect();
+        $savedResult = CalculatedData::query()->where('manual_id', $manual->id)->firstOrFail();
+        $this->get(route('calculated.show', $savedResult->id))
             ->assertOk()
             ->assertSee('3.00 m/s')
             ->assertSee('pose review video could not be generated')
             ->assertDontSee('Pose review video</h2>');
 
-        $savedResult = CalculatedData::query()->where('manual_id', $manual->id)->firstOrFail();
         $this->assertNull(json_decode($savedResult->raw_result, true)['pose_preview_path']);
         $this->assertDatabaseHas('calcurated_data', ['id' => $savedResult->id]);
     }

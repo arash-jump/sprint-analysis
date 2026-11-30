@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\CalculatedData;
 use App\Models\ManualData;
 use App\Models\User;
+use App\Services\PoseAnalysisRunner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -12,6 +13,43 @@ use Tests\TestCase;
 class CalculatedDataPersistenceTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_saved_legacy_result_is_read_only_and_visible_only_to_both_owners(): void
+    {
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $manual = new ManualData();
+        $manual->user_id = $owner->id;
+        $manual->movie = 'movies/sprint.mp4';
+        $manual->run_distance = 100;
+        $manual->save();
+        $result = new CalculatedData();
+        $result->manual_id = $manual->id;
+        $result->user_id = $owner->id;
+        $result->pixel_distance = 500;
+        $result->scale_m_per_px = 0.02;
+        $result->velocity_avg = 3.5;
+        $result->velocity_max = 4.2;
+        $result->raw_result = null;
+        $result->save();
+
+        $this->mock(PoseAnalysisRunner::class)->shouldNotReceive('run');
+        $this->actingAs($other)->get(route('calculated.show', $result->id))->assertNotFound();
+        $this->actingAs($owner)->get(route('calculated.show', $result->id))
+            ->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertSee('3.50 m/s')->assertSee('Unavailable for this saved result')
+            ->assertDontSee('Pose review video</h2>', false)
+            ->assertSee('action="'.route('calculated.analysis', $manual->id).'"', false);
+        $this->get(route('calculated.show', $result->id))->assertOk();
+        $this->get(route('calculated.analysis', $manual->id))->assertStatus(405);
+        $this->assertDatabaseCount('calcurated_data', 1);
+
+        // A result with inconsistent owners must not expose the associated video or result.
+        $result->user_id = $other->id;
+        $result->save();
+        $this->actingAs($other)->get(route('calculated.show', $result->id))->assertNotFound();
+        $this->get(route('calculated.pose_preview', $result->id))->assertNotFound();
+    }
 
     public function test_analysis_result_saves_to_the_existing_calcurated_data_table(): void
     {

@@ -36,7 +36,7 @@ class ManualDataAuthorizationTest extends TestCase
             'calibration_distance' => 10,
             'run_distance' => 100,
         ])->assertNotFound();
-        $this->get(route('calculated.analysis', $manual->id))->assertNotFound();
+        $this->post(route('calculated.analysis', $manual->id))->assertNotFound();
 
         $this->assertDatabaseMissing('manual_data', [
             'id' => $manual->id,

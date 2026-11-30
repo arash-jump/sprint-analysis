@@ -15,13 +15,6 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class CalculatedDataController extends Controller
 {
-    private $calculated;
-
-    public function __construct(CalculatedData $calculated){
-        
-        $this->calculated = $calculated;
-    }
-
     public function analysis(
         $id,
         PoseAnalysisRunner $analysisRunner,
@@ -122,16 +115,19 @@ class CalculatedDataController extends Controller
                 }
             }
 
-            $this->calculated->pixel_distance = $result['pixel_distance'];
-            $this->calculated->scale_m_per_px = $result['scale_m_per_px'];
-            $this->calculated->velocity_max   = $result['velocity_max'];
-            $this->calculated->velocity_avg   = $result['velocity_avg'];
-            $this->calculated->manual_id      = $id;
-            $this->calculated->user_id        = Auth::user()->id;
+            // Keep the reference value used at this run even if settings change later.
+            $result['reference_run_distance'] = $manual->run_distance;
+            $calculated = new CalculatedData();
+            $calculated->pixel_distance = $result['pixel_distance'];
+            $calculated->scale_m_per_px = $result['scale_m_per_px'];
+            $calculated->velocity_max   = $result['velocity_max'];
+            $calculated->velocity_avg   = $result['velocity_avg'];
+            $calculated->manual_id      = $id;
+            $calculated->user_id        = Auth::id();
 
-            $this->calculated->raw_result = json_encode($result);
+            $calculated->raw_result = json_encode($result);
 
-            $this->calculated->save();
+            $calculated->save();
 
             $previewPath = $this->generatePosePreviewIfAvailable(
                 $manual,
@@ -142,21 +138,36 @@ class CalculatedDataController extends Controller
             $result['pose_preview_path'] = $previewPath;
             $result['pose_preview_available'] = $previewPath !== null;
             $result['pose_preview_error'] = $this->previewError($result, $previewPath);
-            $this->calculated->raw_result = json_encode($result);
-            $this->calculated->save();
+            $calculated->raw_result = json_encode($result);
+            $calculated->save();
 
-            return view('data.manual.analysis_result', [
-                'manual' => $manual,
-                'result' => $result,
-                'calculated' => $this->calculated,
-                'posePreviewUrl' => $previewPath !== null
-                    ? route('calculated.pose_preview', $this->calculated->id)
-                    : null,
-                'posePreviewError' => $result['pose_preview_error'],
-            ]);
+            return redirect()->route('calculated.show', $calculated->id);
         } finally {
             $disk->delete($poseRecordsRelativePath);
         }
+    }
+
+    public function show($id)
+    {
+        $calculated = CalculatedData::query()
+            ->where('user_id', Auth::id())
+            ->findOrFail($id);
+        $manual = ManualData::query()
+            ->where('user_id', Auth::id())
+            ->findOrFail($calculated->manual_id);
+        $decoded = json_decode($calculated->raw_result ?? '', true);
+        $result = is_array($decoded) ? $decoded : [];
+        $previewPath = $result['pose_preview_path'] ?? null;
+
+        return response()->view('data.manual.analysis_result', [
+            'manual' => $manual,
+            'result' => $result,
+            'calculated' => $calculated,
+            'posePreviewUrl' => is_string($previewPath) && $previewPath !== ''
+                ? route('calculated.pose_preview', $calculated->id)
+                : null,
+            'posePreviewError' => $result['pose_preview_error'] ?? null,
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function posePreview($id): BinaryFileResponse
